@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.Fries2SplashScreen" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/FRIESyellow</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/fries_splash</item>
+        <item name="postSplashScreenTheme">@style/Theme.Fries2</item>
+    </style>
+
+    <style name="Theme.Fries2" parent="Theme.Material3.DayNight.NoActionBar" />
+</resources>
