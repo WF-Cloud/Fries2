@@ -66,6 +66,13 @@ data class DetectionResult(
     val confidence: Float
 )
 
+data class RecipeOption(
+    val name: String,
+    val description: String,
+    val ingredients: String,
+    val steps: String,
+    val tips: String
+)
 
 
 class IngredientClassifier(private val context: Context) {
@@ -710,12 +717,12 @@ fun CameraScreen(navController: NavController) {
     }
 }
 
+
 @Composable
 fun RecipeScreen(navController: NavController, ingredientsRaw: String) {
     val context = LocalContext.current
-    var isSaved by remember { mutableStateOf(false) }
     val ingredients = ingredientsRaw.split(",")
-    var recipeText by remember { mutableStateOf("") }
+    var recipeOptions by remember { mutableStateOf<List<RecipeOption>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -724,31 +731,14 @@ fun RecipeScreen(navController: NavController, ingredientsRaw: String) {
     LaunchedEffect(ingredients) {
         scope.launch(Dispatchers.IO) {
             try {
-                val ingredientList = ingredients.joinToString(", ")
-                val prompt = """
-                    I have these ingredients: $ingredientList.
-                    Suggest one simple recipe I can make.
-                    Format your response as:
-                    **Recipe Name**
-                    
-                    **Ingredients needed:**
-                    - list each ingredient
-                    
-                    **Steps:**
-                    1. step by step instructions
-                    
-                    **Tips:**
-                    Any helpful cooking tips
-                """.trimIndent()
-
-                val response = callGroqApi(prompt)
+                val options = callGroqApiMultiple(ingredients.joinToString(", "))
                 withContext(Dispatchers.Main) {
-                    recipeText = response
+                    recipeOptions = options
                     isLoading = false
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    errorMessage = "Failed to generate recipe: ${e.message}"
+                    errorMessage = "Failed to generate recipes: ${e.message}"
                     isLoading = false
                 }
             }
@@ -767,6 +757,7 @@ fun RecipeScreen(navController: NavController, ingredientsRaw: String) {
         ) {
             Spacer(modifier = Modifier.height(56.dp))
 
+            // Header row
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     onClick = { navController.popBackStack() },
@@ -779,16 +770,24 @@ fun RecipeScreen(navController: NavController, ingredientsRaw: String) {
                     }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    "Recipe Suggestion",
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column {
+                    Text(
+                        "Recipe Options",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "3 ideas from your ingredients",
+                        color = FriesYellow.copy(alpha = 0.8f),
+                        fontSize = 13.sp
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // Ingredient chips
             androidx.compose.foundation.lazy.LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -817,7 +816,10 @@ fun RecipeScreen(navController: NavController, ingredientsRaw: String) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             androidx.compose.material3.CircularProgressIndicator(color = FriesYellow)
                             Spacer(modifier = Modifier.height(12.dp))
-                            Text("Crafting your recipe...", color = Color.White.copy(alpha = 0.6f))
+                            Text(
+                                "Crafting 3 recipe options...",
+                                color = Color.White.copy(alpha = 0.6f)
+                            )
                         }
                     }
                 }
@@ -826,42 +828,192 @@ fun RecipeScreen(navController: NavController, ingredientsRaw: String) {
                 }
                 else -> {
                     Column(modifier = Modifier.verticalScroll(scrollState)) {
-                        Text(
-                            text = recipeText,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            lineHeight = 24.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Button(
-                            onClick = {
-                                RecipeStorage.saveRecipe(context, ingredientsRaw, recipeText)
-                                isSaved = true
-                            },
-                            enabled = !isSaved,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSaved) Color(0xFF2A2A2A) else FriesYellow,
-                                contentColor = if (isSaved) Color.White else Color.Black
+                        recipeOptions.forEachIndexed { index, recipe ->
+                            RecipeOptionCard(
+                                index = index + 1,
+                                recipe = recipe,
+                                ingredientsRaw = ingredientsRaw,
+                                context = context
                             )
-                        ) {
-                            Text(
-                                text = if (isSaved) "✓ Saved" else "Save Recipe",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
+                            Spacer(modifier = Modifier.height(12.dp))
                         }
-
                         Spacer(modifier = Modifier.height(32.dp))
                     }
                 }
             }
         }
     }
+}
+
+
+@Composable
+fun RecipeOptionCard(
+    index: Int,
+    recipe: RecipeOption,
+    ingredientsRaw: String,
+    context: Context
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var isSaved by remember { mutableStateOf(false) }
+
+    Surface(
+        onClick = { expanded = !expanded },
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF2A2A2A),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+
+            // Card header: number badge + recipe name
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Number badge
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = FriesYellow
+                    ) {
+                        Text(
+                            text = "$index",
+                            color = Color.Black,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = recipe.name,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                // Expand/collapse chevron
+                Text(
+                    text = if (expanded) "▲" else "▼",
+                    color = Color.White.copy(alpha = 0.4f),
+                    fontSize = 12.sp
+                )
+            }
+
+            // Short description (always visible)
+            if (recipe.description.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = recipe.description,
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            }
+
+            // Expanded content
+            if (expanded) {
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Divider
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Ingredients section
+                RecipeSectionLabel("🧂 Ingredients")
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = recipe.ingredients,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Steps section
+                RecipeSectionLabel("👨‍🍳 Steps")
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = recipe.steps,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp
+                )
+
+                // Tips section (optional)
+                if (recipe.tips.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    RecipeSectionLabel("💡 Tips")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = recipe.tips,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 14.sp,
+                        lineHeight = 22.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Save button
+                Button(
+                    onClick = {
+                        val fullText = buildString {
+                            appendLine("**${recipe.name}**")
+                            appendLine()
+                            appendLine("**Ingredients:**")
+                            appendLine(recipe.ingredients)
+                            appendLine()
+                            appendLine("**Steps:**")
+                            appendLine(recipe.steps)
+                            if (recipe.tips.isNotBlank()) {
+                                appendLine()
+                                appendLine("**Tips:**")
+                                appendLine(recipe.tips)
+                            }
+                        }
+                        RecipeStorage.saveRecipe(context, ingredientsRaw, fullText)
+                        isSaved = true
+                    },
+                    enabled = !isSaved,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isSaved) Color(0xFF2A2A2A) else FriesYellow,
+                        contentColor = if (isSaved) Color.White else Color.Black,
+                        disabledContainerColor = Color(0xFF3A3A3A),
+                        disabledContentColor = Color.White.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Text(
+                        text = if (isSaved) "✓ Saved" else "Save This Recipe",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun RecipeSectionLabel(text: String) {
+    Text(
+        text = text,
+        color = FriesYellow,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold
+    )
 }
 
 @Composable
@@ -1034,17 +1186,47 @@ fun SavedRecipeCard(recipe: SavedRecipe, onDelete: () -> Unit) {
         }
     }
 }
-suspend fun callGroqApi(prompt: String): String {
+
+
+suspend fun callGroqApiMultiple(ingredientList: String): List<RecipeOption> {
     val client = okhttp3.OkHttpClient.Builder()
         .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
-    val json = JSONObject().apply {
+    val prompt = """
+        I have these ingredients: $ingredientList.
+        
+        Suggest exactly 3 different recipes I can make. 
+        Return ONLY a JSON array with no explanation, no markdown, no code fences.
+        Each object must have these exact keys:
+        "name", "description", "ingredients", "steps", "tips"
+        
+        - "name": short recipe name
+        - "description": one sentence describing the dish
+        - "ingredients": plain text list with newlines, each ingredient on its own line starting with "- "
+        - "steps": numbered steps separated by newlines, e.g. "1. Do this\n2. Do that"
+        - "tips": one or two helpful cooking tips (can be empty string)
+        
+        Example format:
+        [
+          {
+            "name": "Garlic Fried Rice",
+            "description": "A quick and satisfying rice dish with crispy garlic.",
+            "ingredients": "- 2 cups cooked rice\n- 4 cloves garlic\n- 2 eggs\n- Salt to taste",
+            "steps": "1. Heat oil in pan.\n2. Fry garlic until golden.\n3. Add rice and stir fry for 3 minutes.\n4. Push rice aside, scramble eggs in the pan, then mix together.",
+            "tips": "Use day-old rice for the best texture."
+          }
+        ]
+        
+        Return only the JSON array. Nothing else.
+    """.trimIndent()
+
+    val json = org.json.JSONObject().apply {
         put("model", "llama-3.1-8b-instant")
-        put("max_tokens", 1024)
-        put("messages", JSONArray().apply {
-            put(JSONObject().apply {
+        put("max_tokens", 2048)
+        put("messages", org.json.JSONArray().apply {
+            put(org.json.JSONObject().apply {
                 put("role", "user")
                 put("content", prompt)
             })
@@ -1062,17 +1244,40 @@ suspend fun callGroqApi(prompt: String): String {
     val responseString = response.body!!.string()
     android.util.Log.d("GroqAPI", responseString)
 
-    val body = JSONObject(responseString)
+    val body = org.json.JSONObject(responseString)
 
     if (body.has("error")) {
         throw Exception(body.getJSONObject("error").getString("message"))
     }
 
-    return body
+    val rawContent = body
         .getJSONArray("choices")
         .getJSONObject(0)
         .getJSONObject("message")
         .getString("content")
+        .trim()
+        .removePrefix("```json")
+        .removePrefix("```")
+        .removeSuffix("```")
+        .trim()
+
+    val jsonArray = org.json.JSONArray(rawContent)
+    val options = mutableListOf<RecipeOption>()
+
+    for (i in 0 until jsonArray.length()) {
+        val obj = jsonArray.getJSONObject(i)
+        options.add(
+            RecipeOption(
+                name = obj.optString("name", "Recipe ${i + 1}"),
+                description = obj.optString("description", ""),
+                ingredients = obj.optString("ingredients", ""),
+                steps = obj.optString("steps", ""),
+                tips = obj.optString("tips", "")
+            )
+        )
+    }
+
+    return options
 }
 
 
