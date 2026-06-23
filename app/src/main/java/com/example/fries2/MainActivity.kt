@@ -1,5 +1,6 @@
 package com.example.fries2
 
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -53,6 +54,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -90,9 +92,34 @@ class IngredientClassifier(private val context: Context) {
     }
 
     fun classifyFromUri(uri: Uri): List<DetectionResult> {
-        val bitmap = MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-        val resized = Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
+        val originalBitmap = MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+
+        // First crop the wide rectangular photo into a perfect center square
+        val squareBitmap = cropToSquare(originalBitmap)
+
+        // Then safely shrink that square down to the 640x640 size the model needs
+        val resized = Bitmap.createScaledBitmap(squareBitmap, INPUT_SIZE, INPUT_SIZE, true)
+
         return runInference(resized)
+    }
+
+    fun classifyLiveFrame(bitmap: Bitmap): List<DetectionResult> {
+        // Center crop the live streaming frame to prevent stretching
+        val squareBitmap = cropToSquare(bitmap)
+        // Scale to 640x640 for the model
+        val resized = Bitmap.createScaledBitmap(squareBitmap, INPUT_SIZE, INPUT_SIZE, true)
+        return runInference(resized)
+    }
+
+    private fun cropToSquare(bitmap: Bitmap): Bitmap {
+        val width = bitmap.width
+        val height = bitmap.height
+        val newDimension = Math.min(width, height)
+
+        val cropW = (width - newDimension) / 2
+        val cropH = (height - newDimension) / 2
+
+        return Bitmap.createBitmap(bitmap, cropW, cropH, newDimension, newDimension)
     }
 
     private fun bitmapToByteBuffer(bitmap: Bitmap): ByteBuffer {
@@ -105,9 +132,14 @@ class IngredientClassifier(private val context: Context) {
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
 
         for (pixel in pixels) {
-            byteBuffer.putFloat(((pixel shr 16) and 0xFF) / 255.0f)
+            // BLUE channel first
+            byteBuffer.putFloat(((pixel and 0xFF) / 255.0f))
+
+            // GREEN channel stays in the middle
             byteBuffer.putFloat(((pixel shr 8) and 0xFF) / 255.0f)
-            byteBuffer.putFloat((pixel and 0xFF) / 255.0f)
+
+            // RED channel last
+            byteBuffer.putFloat(((pixel shr 16) and 0xFF) / 255.0f)
         }
         return byteBuffer
     }
@@ -121,7 +153,7 @@ class IngredientClassifier(private val context: Context) {
 
     private fun parseResults(
         output: Array<Array<FloatArray>>,
-        confThreshold: Float = 0.4f
+        confThreshold: Float = 0.225f
     ): List<DetectionResult> {
         val results = mutableListOf<DetectionResult>()
         val numDetections = 8400
@@ -319,19 +351,46 @@ fun AppNavigation() {
 
 @Composable
 fun HomeScreen(navController: NavController) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    // The whole screen is now dark, no popup box needed!
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF1A1A1A))) {
+
+        // --- MAIN CONTENT AREA ---
         Column(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 100.dp) // Leave space for the bottom nav bar
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Spacer(modifier = Modifier.height(60.dp))
+
             Text(
-                text = "Home Page",
+                text = "Welcome to FRIES",
+                color = Color.White,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Your AI Kitchen Assistant",
+                color = FriesYellow,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+
+            Spacer(modifier = Modifier.height(48.dp))
+
+            // Steps directly on the screen! No card, no checkbox.
+            TutorialStep(icon = "📸", title = "1. Live Scan", description = "Point your camera at any ingredients to see the AI detect them in real-time.")
+            Spacer(modifier = Modifier.height(24.dp))
+            TutorialStep(icon = "🔒", title = "2. Snap & Lock", description = "Got a good angle? Tap Snap to lock ingredients or pick a photo from gallery.")
+            Spacer(modifier = Modifier.height(24.dp))
+            TutorialStep(icon = "🍳", title = "3. Generate Recipe", description = "Hit generate and let the AI build a custom, step-by-step recipe just for you!")
+
+
         }
 
+        // --- BOTTOM NAVIGATION BAR (Always visible!) ---
         Surface(
             color = FriesYellow,
             shape = RoundedCornerShape(26.dp),
@@ -345,44 +404,21 @@ fun HomeScreen(navController: NavController) {
             ) {
                 Button(
                     onClick = { navController.navigate("home") },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FriesYellow,
-                        contentColor = Color.Black
-                    )
+                    colors = ButtonDefaults.buttonColors(containerColor = FriesYellow, contentColor = Color.Black)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.home),
-                        contentDescription = "Go home",
-                        modifier = Modifier.size(40.dp)
-                    )
+                    Image(painter = painterResource(id = R.drawable.home), contentDescription = "Go home", modifier = Modifier.size(40.dp))
                 }
-
                 Button(
                     onClick = { navController.navigate("camera") },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FriesYellow,
-                        contentColor = Color.Black
-                    )
+                    colors = ButtonDefaults.buttonColors(containerColor = FriesYellow, contentColor = Color.Black)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.scan),
-                        contentDescription = "Take Picture",
-                        modifier = Modifier.size(40.dp)
-                    )
+                    Image(painter = painterResource(id = R.drawable.scan), contentDescription = "Take Picture", modifier = Modifier.size(40.dp))
                 }
-
                 Button(
                     onClick = { navController.navigate("saved") },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FriesYellow,
-                        contentColor = Color.Black
-                    )
+                    colors = ButtonDefaults.buttonColors(containerColor = FriesYellow, contentColor = Color.Black)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.bookmark),
-                        contentDescription = "Saved Recipes",
-                        modifier = Modifier.size(30.dp)
-                    )
+                    Image(painter = painterResource(id = R.drawable.bookmark), contentDescription = "Saved Recipes", modifier = Modifier.size(30.dp))
                 }
             }
         }
@@ -392,286 +428,283 @@ fun HomeScreen(navController: NavController) {
 @Composable
 fun CameraScreen(navController: NavController) {
     val context = LocalContext.current
-    var imageUri by remember { mutableStateOf<Uri?>(null) }
-    var detectionResults by remember { mutableStateOf<List<DetectionResult>>(emptyList()) }
-    var isAnalyzing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope() // Added for background gallery processing
+
+    // --- State Variables ---
+    var isCaptured by remember { mutableStateOf(false) }
+    var capturedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+
+    var liveResults by remember { mutableStateOf<List<DetectionResult>>(emptyList()) }
+    var lockedResults by remember { mutableStateOf<List<DetectionResult>>(emptyList()) }
+    var isTakingPicture by remember { mutableStateOf(false) }
+    var lastAnalyzedTimestamp by remember { mutableStateOf(0L) }
+
     val classifier = remember { IngredientClassifier(context) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val imageCapture = remember { androidx.camera.core.ImageCapture.Builder().build() }
 
     DisposableEffect(Unit) {
-        onDispose { classifier.close() }
+        onDispose {
+            classifier.close()
+            executor.shutdown()
+        }
     }
 
-    val photoFile = remember {
-        File.createTempFile(
-            "captured_", ".jpg",
-            File(context.cacheDir, "images").apply { mkdirs() }
+    // --- Permissions ---
+    var hasCamPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
-
-    val photoUri = remember {
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
-    }
-
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        if (success) {
-            imageUri = photoUri
-            isAnalyzing = true
-            scope.launch(Dispatchers.IO) {
-                val results = classifier.classifyFromUri(photoUri)
-                detectionResults = results
-                isAnalyzing = false
-            }
-        } else {
-            navController.popBackStack()
-        }
-    }
-
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            cameraLauncher.launch(photoUri)
-        } else {
-            navController.popBackStack()
-        }
-    }
+    ) { granted -> hasCamPermission = granted }
 
     LaunchedEffect(Unit) {
-        val isGranted = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCamPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+    }
 
-        if (isGranted) {
-            cameraLauncher.launch(photoUri)
-        } else {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+    // ==========================================
+    // NEW: GALLERY LAUNCHER
+    // ==========================================
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents() // <-- Tells Android to allow multiple selections
+    ) { uris: List<Uri> -> // <-- Now receives a whole list of pictures!
+        if (uris.isNotEmpty()) {
+            isTakingPicture = true
+
+            // For the background preview, we will just show the last picture they clicked
+            capturedPhotoUri = uris.last()
+
+            // Run the heavy AI math in the background so the app doesn't freeze
+            scope.launch(Dispatchers.IO) {
+                val allNewResults = mutableListOf<DetectionResult>()
+
+                // Loop through EVERY picture they selected and scan it
+                for (uri in uris) {
+                    val results = classifier.classifyFromUri(uri)
+                    allNewResults.addAll(results)
+                }
+
+                withContext(Dispatchers.Main) {
+                    // Combine all new ingredients with any we already had locked
+                    val combinedList = lockedResults + allNewResults
+
+                    // Remove duplicates and keep up to 10 ingredients
+                    lockedResults = combinedList.distinctBy { it.label }.take(10)
+
+                    isCaptured = true
+                    isTakingPicture = false
+                }
+            }
         }
     }
 
-    Box(modifier = Modifier
-        .fillMaxSize()
-        .background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
 
-        if (imageUri != null) {
+        // --- LIVE CAMERA PREVIEW ---
+        if (!isCaptured && hasCamPermission) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    val previewView = androidx.camera.view.PreviewView(ctx)
+                    val cameraProviderFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(ctx)
+
+                    cameraProviderFuture.addListener({
+                        val cameraProvider = cameraProviderFuture.get()
+                        val preview = androidx.camera.core.Preview.Builder().build().apply {
+                            setSurfaceProvider(previewView.surfaceProvider)
+                        }
+
+                        val imageAnalysis = androidx.camera.core.ImageAnalysis.Builder()
+                            .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .setOutputImageFormat(androidx.camera.core.ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                            .build()
+
+                        imageAnalysis.setAnalyzer(executor) { imageProxy ->
+                            if (isTakingPicture || isCaptured) {
+                                imageProxy.close()
+                                return@setAnalyzer
+                            }
+
+                            val currentTime = System.currentTimeMillis()
+                            if (currentTime - lastAnalyzedTimestamp >= 500) {
+                                lastAnalyzedTimestamp = currentTime
+                                val bitmap = imageProxy.toBitmap()
+                                if (bitmap != null) {
+                                    val results = classifier.classifyLiveFrame(bitmap)
+                                    liveResults = results
+                                }
+                            }
+                            imageProxy.close()
+                        }
+
+                        try {
+                            cameraProvider.unbindAll()
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview,
+                                imageAnalysis,
+                                imageCapture
+                            )
+                        } catch (e: Exception) {
+                            android.util.Log.e("CameraX", "Binding failed", e)
+                        }
+                    }, ContextCompat.getMainExecutor(ctx))
+
+                    previewView
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        // --- SNAPPED/GALLERY PICTURE PREVIEW ---
+        else if (isCaptured && capturedPhotoUri != null) {
             AsyncImage(
-                model = imageUri,
-                contentDescription = "Captured Image",
+                model = capturedPhotoUri,
+                contentDescription = "Captured Ingredient",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
             )
+        }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopStart)
-                    .padding(top = 48.dp, start = 16.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = { navController.popBackStack() },
-                    shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.5f),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("✕", color = Color.White, fontSize = 16.sp)
-                    }
-                }
+        // --- Top Close Button ---
+        Surface(
+            onClick = { navController.popBackStack() },
+            shape = RoundedCornerShape(50),
+            color = Color.Black.copy(alpha = 0.5f),
+            modifier = Modifier.padding(top = 48.dp, start = 16.dp).size(40.dp).align(Alignment.TopStart)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("✕", color = Color.White, fontSize = 16.sp)
             }
+        }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
+        // --- Bottom Sheet UI ---
+        Box(modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
+            Surface(
+                color = Color(0xFF1A1A1A),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Surface(
-                    color = Color(0xFF1A1A1A),
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 20.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(40.dp)
-                                .height(4.dp)
-                                .background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(2.dp))
-                                .align(Alignment.CenterHorizontally)
-                        )
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp)) {
+                    Box(modifier = Modifier.width(40.dp).height(4.dp).background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(2.dp)).align(Alignment.CenterHorizontally))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                    val displayResults = if (isCaptured) lockedResults else liveResults
 
-                        if (isAnalyzing) {
+                    if (displayResults.isEmpty()) {
+                        Text(if (isCaptured) "No ingredients found in picture." else "Point camera at ingredients...", color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp)
+                        Spacer(modifier = Modifier.height(20.dp))
+                    } else {
+                        Text(if (isCaptured) "Locked Ingredients" else "Live Detection", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        displayResults.take(10).forEachIndexed { _, result ->
+                            val confidence = (result.confidence * 100).toInt()
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = FriesYellow,
-                                    strokeWidth = 2.dp
-                                )
-                                Text(
-                                    "Scanning ingredients...",
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(20.dp))
-
-                        } else if (detectionResults.isEmpty()) {
-                            Text(
-                                "No ingredients detected",
-                                color = Color.White.copy(alpha = 0.6f),
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                "Try pointing at individual ingredients",
-                                color = Color.White.copy(alpha = 0.35f),
-                                fontSize = 13.sp
-                            )
-                            Spacer(modifier = Modifier.height(20.dp))
-
-                        } else {
-                            Text(
-                                "Detected Ingredients",
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            detectionResults.take(5).forEachIndexed { index, result ->
-                                val confidence = (result.confidence * 100).toInt()
-                                val barColor = when {
-                                    confidence >= 70 -> Color(0xFF4CAF50)
-                                    confidence >= 45 -> FriesYellow
-                                    else -> Color(0xFFFF7043)
-                                }
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = FriesYellow.copy(alpha = if (index == 0) 1f else 0.15f)
-                                        ) {
-                                            Text(
-                                                text = "${index + 1}",
-                                                color = if (index == 0) Color.Black else Color.White.copy(alpha = 0.5f),
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                            )
-                                        }
-
-                                        Text(
-                                            text = result.label,
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = barColor.copy(alpha = 0.15f)
-                                    ) {
-                                        Text(
-                                            text = "$confidence%",
-                                            color = barColor,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-
-                                if (index < detectionResults.take(5).size - 1) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(1.dp)
-                                            .background(Color.White.copy(alpha = 0.07f))
+                                Text(text = result.label, color = Color.White, fontSize = 15.sp)
+                                Surface(shape = RoundedCornerShape(20.dp), color = FriesYellow.copy(alpha = 0.2f)) {
+                                    Text(
+                                        text = "$confidence%",
+                                        color = FriesYellow,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
+                        }
+                    }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
+                    // --- Action Buttons ---
+                    if (!isCaptured) {
+                        // LIVE MODE BUTTONS (Gallery & Snap)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+
+                            // 1. The New Gallery Button
+                            Button(
+                                onClick = { galleryLauncher.launch("image/*") },
+                                enabled = !isTakingPicture,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White)
+                            ) {
+                                Text("Gallery", fontWeight = FontWeight.Bold)
+                            }
+
+                            // 2. The Snap Button
                             Button(
                                 onClick = {
-                                    imageUri = null
-                                    detectionResults = emptyList()
-                                    cameraLauncher.launch(photoUri)
+                                    isTakingPicture = true
+                                    val photoFile = File.createTempFile("snap_", ".jpg", context.cacheDir)
+                                    val outputOptions = androidx.camera.core.ImageCapture.OutputFileOptions.Builder(photoFile).build()
+
+                                    imageCapture.takePicture(
+                                        outputOptions,
+                                        ContextCompat.getMainExecutor(context),
+                                        object : androidx.camera.core.ImageCapture.OnImageSavedCallback {
+                                            override fun onImageSaved(output: androidx.camera.core.ImageCapture.OutputFileResults) {
+                                                capturedPhotoUri = Uri.fromFile(photoFile)
+
+                                                // --- NEW ACCUMULATION LOGIC ---
+                                                val combinedList = lockedResults + liveResults
+                                                lockedResults = combinedList.distinctBy { it.label }
+
+                                                isCaptured = true
+                                                isTakingPicture = false
+                                            }
+                                            override fun onError(exc: androidx.camera.core.ImageCaptureException) {
+                                                isTakingPicture = false
+                                            }
+                                        }
+                                    )
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !isTakingPicture,
+                                modifier = Modifier.weight(2f),
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FriesYellow,
-                                    contentColor = Color.Black
-                                )
+                                colors = ButtonDefaults.buttonColors(containerColor = FriesYellow, contentColor = Color.Black)
                             ) {
-                                Text(
-                                    "Scan Again",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    modifier = Modifier.padding(vertical = 4.dp)
-                                )
+                                Text(if (isTakingPicture) "Processing..." else "Snap & Lock", fontWeight = FontWeight.Bold, color = Color.Black)
+                            }
+                        }
+                    } else {
+                        // SNAPPED MODE BUTTONS (Retake & Generate)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    // Clears the image preview state so the user can take another photo/gallery pick
+                                    isCaptured = false
+                                    capturedPhotoUri = null
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White)
+                            ) {
+                                Text("Add More", fontWeight = FontWeight.Bold)
                             }
 
                             Button(
                                 onClick = {
-                                    val ingredientList = detectionResults
-                                        .take(5)
-                                        .joinToString(",") { it.label }
+                                    val ingredientList = lockedResults.take(10).joinToString(",") { it.label }
                                     navController.navigate("recipe/$ingredientList")
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                enabled = lockedResults.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF2A2A2A),
-                                    contentColor = Color.White
-                                )
+                                colors = ButtonDefaults.buttonColors(containerColor = FriesYellow, contentColor = Color.Black)
                             ) {
-                                Text(
-                                    "Generate Recipe",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    modifier = Modifier.padding(vertical = 4.dp)
-                                )
+                                Text("Generate Recipe", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
-            }
-
-        } else {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                androidx.compose.material3.CircularProgressIndicator(color = FriesYellow)
-                Text("Opening camera...", color = Color.White.copy(alpha = 0.6f))
             }
         }
     }
@@ -1020,7 +1053,7 @@ suspend fun callGroqApi(prompt: String): String {
 
     val request = okhttp3.Request.Builder()
         .url("https://api.groq.com/openai/v1/chat/completions")
-        .addHeader("Authorization", "Bearer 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")
+        .addHeader("Authorization", "Bearer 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")
         .addHeader("Content-Type", "application/json")
         .post(json.toString().toRequestBody("application/json".toMediaType()))
         .build()
@@ -1040,4 +1073,42 @@ suspend fun callGroqApi(prompt: String): String {
         .getJSONObject(0)
         .getJSONObject("message")
         .getString("content")
+}
+
+
+// A reusable UI component to make the steps look clean and uniform
+@Composable
+fun TutorialStep(icon: String, title: String, description: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = FriesYellow.copy(alpha = 0.15f),
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(text = icon, fontSize = 24.sp)
+            }
+        }
+
+        Spacer(modifier = Modifier.width(16.dp))
+
+        Column {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = description,
+                color = Color.White.copy(alpha = 0.7f),
+                fontSize = 14.sp,
+                lineHeight = 20.sp
+            )
+        }
+    }
 }
